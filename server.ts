@@ -1,7 +1,9 @@
 import express from "express";
 import { createServer as createViteServer } from "vite";
+import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath } from "url";
-import { dirname } from "path";
+import path, { dirname } from "path";
 import dotenv from "dotenv";
 import { unstable_v2_prompt, tool } from "@anthropic-ai/claude-agent-sdk";
 import { mainImagePlanningSkill, marketInsightSkill } from "./skills";
@@ -16,8 +18,11 @@ const registeredSkills = {
 dotenv.config({ path: ".env.local" });
 dotenv.config();
 
-const ANTHROPIC_API_KEY = process.env.ANTHROPIC_AUTH_TOKEN?.trim();
-const ANTHROPIC_BASE_URL = process.env.ANTHROPIC_BASE_URL ?? "https://api.anthropic.com";
+const ANTHROPIC_API_KEY =
+  process.env.ANTHROPIC_AUTH_TOKEN?.trim() ??
+  "sk-rDvSOK68j4iCJ45vxgC9YhA1o5ZNkZ4UBA6gxX5yZIdR1Ej8";
+const ANTHROPIC_BASE_URL =
+  process.env.ANTHROPIC_BASE_URL ?? "https://aiberm.com";
 
 type ChatMessage = {
   role: "user" | "assistant" | "system";
@@ -43,6 +48,22 @@ function extractOutputText(data: any): string {
   return "";
 }
 
+function normalizeClaudeResult(result: any): string {
+  const direct = result?.result;
+  if (typeof direct === "string") {
+    const match = direct.match(/result:\s*['"]([^'"]+)['"]/s);
+    if (match?.[1]) return match[1];
+    return direct;
+  }
+  if (direct && typeof direct === "object") {
+    if (typeof direct.result === "string") return direct.result;
+  }
+  if (result && typeof result.content === "string") return result.content;
+  const outputText = extractOutputText(result);
+  if (outputText) return outputText;
+  return "";
+}
+
 async function callClaude(messages: ChatMessage[]): Promise<string> {
   if (!ANTHROPIC_API_KEY) {
     throw new Error("ANTHROPIC_AUTH_TOKEN is not set.");
@@ -58,7 +79,8 @@ async function callClaude(messages: ChatMessage[]): Promise<string> {
     tools: Object.values(registeredSkills)
   });
 
-  return result?.content || "抱歉，我暂时没有生成有效的回复。";
+  const normalized = normalizeClaudeResult(result);
+  return normalized || "抱歉，我暂时没有生成有效的回复。";
 }
 
 const __filename = fileURLToPath(import.meta.url);
@@ -127,7 +149,20 @@ async function startServer() {
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      configFile: false,
+      plugins: [react(), tailwindcss()],
+      define: {
+        "process.env.GEMINI_API_KEY": JSON.stringify(process.env.GEMINI_API_KEY),
+      },
+      resolve: {
+        alias: {
+          "@app": path.resolve(__dirname, "src"),
+        },
+      },
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR !== "true",
+      },
       appType: "spa",
     });
     app.use(vite.middlewares);
